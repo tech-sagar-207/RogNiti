@@ -1,0 +1,6 @@
+{
+  "name": "RogNiti",
+  "description": "AI-Powered Symptom-Based Health Assessment and Specialist Recommendation System built with Python, Pandas, Scikit-learn, Decision Tree, Random Forest, and Flask.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
