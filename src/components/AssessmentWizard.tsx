@@ -68,6 +68,9 @@ export function AssessmentWizard({
   const [validationError, setValidationError] = useState<string | null>(null);
   const [followUps, setFollowUps] = useState<FollowUpQuestion[]>([]);
   const [loadingFollowUps, setLoadingFollowUps] = useState(false);
+  const [formConsent, setFormConsent] = useState(false);
+
+  const COMMON_IDS = ['fever', 'cough', 'headache', 'fatigue', 'sore_throat', 'nausea', 'abdominal_pain', 'dizziness'];
 
   const symptomMap = useMemo(() => {
     const map = new Map<string, CatalogueResponse['symptoms'][number]>();
@@ -262,7 +265,35 @@ export function AssessmentWizard({
               <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#142421]">
                 {COPY.wizard.step1Heading[lang]}
               </h1>
-              <p className="text-sm text-[#4b615d]">{COPY.wizard.step1Sub[lang]}</p>
+              <p className="text-sm text-[#3c524e]">{COPY.wizard.step1Sub[lang]}</p>
+            </div>
+
+            {/* Beginner-friendly common symptom quick picks */}
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-[#3c524e]">
+                {lang === 'hi' ? 'सामान्य लक्षण (चुनने के लिए टैप करें)' : 'Common symptoms (tap to add)'}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {COMMON_IDS.filter((cid) => symptomMap.has(cid)).map((cid) => {
+                  const sym = symptomMap.get(cid)!;
+                  const active = selectedSymptoms.includes(cid);
+                  return (
+                    <button
+                      key={cid}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => toggleSymptom(cid)}
+                      className={`min-h-[38px] px-3.5 rounded-xl text-xs font-medium border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0f766e] ${
+                        active
+                          ? 'bg-[#0f766e] border-[#0f766e] text-white'
+                          : 'bg-[#f4faf7] border-[#cde0d9] text-[#142421] hover:bg-[#e3f3ee]'
+                      }`}
+                    >
+                      {lang === 'hi' ? sym.label_hi : sym.label_en}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {/* Selected removable chips */}
@@ -683,11 +714,22 @@ export function AssessmentWizard({
               )}
             </div>
 
-            <p className="text-xs text-[#4b615d] leading-relaxed">
-              {lang === 'hi'
-                ? 'नोट: यह मूल्यांकन केवल शैक्षिक निर्णय सहायता के लिए है। डेटा को आपकी स्पष्ट सहमति के बिना सहेजा नहीं जाता।'
-                : 'Note: This assessment provides informational decision support only and is not stored unless you explicitly consent after viewing the result.'}
-            </p>
+            <label className="flex items-start gap-3 p-4 rounded-2xl bg-[#f4faf7] border border-[#cde0d9] text-xs sm:text-sm text-[#283e3a] cursor-pointer leading-relaxed">
+              <input
+                type="checkbox"
+                checked={formConsent}
+                onChange={(e) => {
+                  setFormConsent(e.target.checked);
+                  if (e.target.checked) setValidationError(null);
+                }}
+                className="mt-1 w-4 h-4 accent-[#0f766e] rounded shrink-0"
+              />
+              <span>
+                {lang === 'hi'
+                  ? 'मैं समझता/समझती हूँ कि यह सूचनात्मक मूल्यांकन है (चिकित्सीय निदान नहीं) और मेरे उत्तर बिना मेरी अलग सहमति के सहेजे नहीं जाएंगे।'
+                  : 'I understand this is an informational check (not a medical diagnosis) and consent to processing these inputs for my summary. Nothing is stored unless I sign in and opt in.'}
+              </span>
+            </label>
           </div>
         )}
 
@@ -695,6 +737,7 @@ export function AssessmentWizard({
         {(validationError || submitError) && (
           <div
             role="alert"
+            aria-live="assertive"
             className="rounded-2xl bg-[#fef2f2] border border-[#f5bcbc] px-4 py-3 text-sm text-[#991b1b] flex items-start gap-2.5"
           >
             <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
@@ -732,10 +775,20 @@ export function AssessmentWizard({
           ) : (
             <button
               type="button"
-              onClick={onSubmit}
+              onClick={() => {
+                if (!formConsent) {
+                  setValidationError(
+                    lang === 'hi'
+                      ? 'कृपया आगे बढ़ने से पहले सहमति बॉक्स चुनें।'
+                      : 'Please tick the consent box above before seeing your summary.'
+                  );
+                  return;
+                }
+                onSubmit();
+              }}
               className="min-h-[48px] px-7 rounded-2xl bg-[#0f766e] hover:bg-[#0d655e] text-white text-sm sm:text-base font-semibold inline-flex items-center gap-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#0f766e]"
             >
-              <span>{COPY.wizard.submit[lang]}</span>
+              <span>{lang === 'hi' ? 'मेरा सारांश देखें' : 'See my summary'}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           )}

@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import express, { type Request, type Response } from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -16,6 +16,67 @@ const IS_PROD = process.env.NODE_ENV === 'production';
 let flaskProcess: ChildProcess | null = null;
 let isShuttingDown = false;
 
+// Defense-in-depth sliding-window rate limiter on the Express gateway
+const rateBuckets = new Map<string, number[]>();
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX_API = 120;
+
+function expressApiRateLimit(req: Request, res: Response, next: NextFunction): void {
+  const key = req.ip || req.socket.remoteAddress || 'unknown';
+  const now = Date.now();
+  const cutoff = now - RATE_LIMIT_WINDOW_MS;
+  const timestamps = (rateBuckets.get(key) || []).filter((ts) => ts > cutoff);
+  if (timestamps.length >= RATE_LIMIT_MAX_API) {
+    res.setHeader('Retry-After', '60');
+    res.status(429).json({ error: 'Too many requests. Please wait a moment and try again.' });
+    return;
+  }
+  timestamps.push(now);
+  rateBuckets.set(key, timestamps);
+  next();
+}
+
+// Block direct access to sensitive internal files and backend source paths
+const BLOCKED_PATH_PATTERNS = [
+  /^\/backend(\/|$)/i,
+  /^\/\.env/i,
+  /^\/\.git/i,
+  /^\/\.venv/i,
+  /^\/\.pytest_cache/i,
+  /^\/server\.ts$/i,
+  /\.(db|db-wal|db-shm|sqlite|sqlite3|py|pyc|joblib|env)$/i,
+];
+
+function blockExposedFiles(req: Request, res: Response, next: NextFunction): void {
+  const decoded = (() => {
+    try {
+      return decodeURIComponent(req.path);
+    } catch {
+      return req.path;
+    }
+  })();
+  if (decoded.includes('..') || BLOCKED_PATH_PATTERNS.some((re) => re.test(decoded))) {
+    res.status(404).json({ error: 'Not found.' });
+    return;
+  }
+  next();
+}
+
+function applySecurityHeaders(_req: Request, res: Response, next: NextFunction): void {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  if (IS_PROD) {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+    );
+  }
+  next();
+}
+
 function resolvePythonBin(): string {
   const venvPython = path.resolve(__dirname, '.venv', 'bin', 'python');
   if (fs.existsSync(venvPython)) {
@@ -27,18 +88,26 @@ function resolvePythonBin(): string {
 function startFlaskBackend(): void {
   const pythonBin = resolvePythonBin();
   const appScript = path.resolve(__dirname, 'backend', 'app.py');
+  const pydepsDir = path.resolve(__dirname, 'backend', '.pydeps');
 
   if (!fs.existsSync(appScript)) {
-    console.error(`[RogNiti] Flask backend script missing at ${appScript}`);
+    console.error('[RogNiti] Flask backend script missing.');
     return;
   }
+
+  const existingPythonPath = process.env.PYTHONPATH || '';
+  const pythonPath = fs.existsSync(pydepsDir)
+    ? [pydepsDir, existingPythonPath].filter(Boolean).join(path.delimiter)
+    : existingPythonPath;
 
   flaskProcess = spawn(pythonBin, [appScript], {
     cwd: __dirname,
     env: {
       ...process.env,
+      PYTHONPATH: pythonPath,
       FLASK_HOST,
       FLASK_PORT: String(FLASK_PORT),
+      FLASK_DEBUG: '0',
       PYTHONUNBUFFERED: '1',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -98,17 +167,21 @@ async function proxyToFlask(req: Request, res: Response): Promise<void> {
   const targetUrl = `${FLASK_BASE_URL}${req.originalUrl}`;
   try {
     const headers: Record<string, string> = {};
-    if (typeof req.headers['content-type'] === 'string') {
-      headers['Content-Type'] = req.headers['content-type'];
+    for (const h of ['content-type', 'accept', 'authorization', 'origin', 'x-forwarded-host']) {
+      const val = req.headers[h];
+      if (typeof val === 'string') {
+        headers[h] = val;
+      }
     }
-    if (typeof req.headers.accept === 'string') {
-      headers.Accept = req.headers.accept;
+    if (!headers['x-forwarded-host'] && typeof req.headers.host === 'string') {
+      headers['x-forwarded-host'] = req.headers.host;
     }
+    headers['x-forwarded-for'] = req.ip || req.socket.remoteAddress || '127.0.0.1';
 
     const hasBody = !['GET', 'HEAD'].includes(req.method.toUpperCase());
     const body = hasBody && req.body !== undefined ? JSON.stringify(req.body) : undefined;
-    if (body !== undefined && !headers['Content-Type']) {
-      headers['Content-Type'] = 'application/json';
+    if (body !== undefined && !headers['content-type']) {
+      headers['content-type'] = 'application/json';
     }
 
     const upstream = await fetch(targetUrl, {
@@ -120,11 +193,15 @@ async function proxyToFlask(req: Request, res: Response): Promise<void> {
 
     const contentType = upstream.headers.get('content-type') || 'application/octet-stream';
     const contentDisposition = upstream.headers.get('content-disposition');
+    const retryAfter = upstream.headers.get('retry-after');
 
     res.status(upstream.status);
     res.setHeader('Content-Type', contentType);
     if (contentDisposition) {
       res.setHeader('Content-Disposition', contentDisposition);
+    }
+    if (retryAfter) {
+      res.setHeader('Retry-After', retryAfter);
     }
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -148,16 +225,18 @@ async function main(): Promise<void> {
   if (flaskReady) {
     console.log(`[RogNiti] Flask ML backend ready on ${FLASK_BASE_URL}`);
   } else {
-    console.warn('[RogNiti] Flask backend did not become ready within timeout; continuing with proxy fallback.');
+    console.warn('[RogNiti] Flask backend did not become ready within timeout.');
   }
 
   const app = express();
   app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+  app.use(blockExposedFiles);
+  app.use(applySecurityHeaders);
   app.use(express.json({ limit: '256kb' }));
 
-  // Proxy all backend ML, report, health, and history routes directly to Python Flask
-  app.all('/health', proxyToFlask);
-  app.all('/api/*', proxyToFlask);
+  app.all('/health', expressApiRateLimit, proxyToFlask);
+  app.all('/api/*', expressApiRateLimit, proxyToFlask);
 
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
@@ -168,7 +247,7 @@ async function main(): Promise<void> {
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
+    app.use(express.static(distPath, { dotfiles: 'ignore' }));
     app.get('*', (_req, res) => {
       res.sendFile(path.resolve(distPath, 'index.html'));
     });

@@ -7,7 +7,28 @@ export type AppView =
   | 'reasoning'
   | 'models'
   | 'history'
-  | 'safety';
+  | 'safety'
+  | 'privacy'
+  | 'terms'
+  | 'cookies'
+  | 'refund'
+  | 'business'
+  | 'admin';
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  role: 'user' | 'admin';
+}
+
+export interface AuthStatusPayload {
+  authenticated: boolean;
+  user: AuthUser | null;
+  admin_env_configured: boolean;
+  admin_claimed: boolean;
+  needs_admin_setup: boolean;
+  consent_version: string;
+}
 
 export interface SymptomItem {
   id: string;

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
+import { AdminOverviewView } from './components/AdminOverviewView';
 import { AIReasoningView } from './components/AIReasoningView';
 import { AssessmentWizard } from './components/AssessmentWizard';
 import { HistoryView } from './components/HistoryView';
+import { LegalPagesView } from './components/LegalPagesView';
 import { ModelComparisonView } from './components/ModelComparisonView';
 import { ResultView } from './components/ResultView';
 import { SafetyDataView } from './components/SafetyDataView';
@@ -11,6 +13,7 @@ import type {
   AppView,
   AssessmentContext,
   AssessmentResponse,
+  AuthUser,
   CatalogueResponse,
   Language,
 } from './types/rogniti';
@@ -24,6 +27,10 @@ const INITIAL_CONTEXT: AssessmentContext = {
 export default function App() {
   const [view, setView] = useState<AppView>('welcome');
   const [lang, setLang] = useState<Language>('en');
+
+  // Auth token kept strictly in JS memory (never localStorage / sessionStorage)
+  const [authToken, setAuthToken] = useState<string | null>(null);
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
 
   const [catalogue, setCatalogue] = useState<CatalogueResponse | null>(null);
   const [catalogueError, setCatalogueError] = useState<string | null>(null);
@@ -58,6 +65,22 @@ export default function App() {
   useEffect(() => {
     loadCatalogue();
   }, [loadCatalogue]);
+
+  const handleAuthSuccess = (token: string, user: AuthUser) => {
+    setAuthToken(token);
+    setAuthUser(user);
+  };
+
+  const handleLogout = () => {
+    if (authToken) {
+      fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${authToken}` },
+      }).catch(() => {});
+    }
+    setAuthToken(null);
+    setAuthUser(null);
+  };
 
   const handleStartNew = () => {
     setSelectedSymptoms([]);
@@ -124,6 +147,13 @@ export default function App() {
     }
   };
 
+  const isLegalView =
+    view === 'privacy' ||
+    view === 'terms' ||
+    view === 'cookies' ||
+    view === 'refund' ||
+    view === 'business';
+
   return (
     <div className="min-h-screen flex flex-col bg-[#f3f9f6] text-[#142421]">
       <TopNav
@@ -133,7 +163,7 @@ export default function App() {
         onStartNew={handleStartNew}
       />
 
-      <main className="flex-1">
+      <main id="main-content" className="flex-1" tabIndex={-1}>
         {view === 'welcome' && (
           <WelcomeView
             lang={lang}
@@ -168,11 +198,13 @@ export default function App() {
           <ResultView
             result={result}
             lang={lang}
+            authToken={authToken}
             onLangChange={setLang}
             onOpenReasoning={() => handleNavigate('reasoning')}
             onEditInputs={() => handleNavigate('assess')}
             onStartNew={handleStartNew}
             onSavedToHistory={() => setHistoryRefresh((n) => n + 1)}
+            onOpenHistory={() => handleNavigate('history')}
           />
         )}
 
@@ -193,23 +225,75 @@ export default function App() {
           <HistoryView
             lang={lang}
             onLangChange={setLang}
+            authToken={authToken}
+            authUser={authUser}
+            onAuthSuccess={handleAuthSuccess}
+            onLogout={handleLogout}
             refreshSignal={historyRefresh}
             onOpenResult={(saved) => {
               setResult(saved);
               handleNavigate('result');
             }}
+            onNavigate={handleNavigate}
           />
         )}
 
         {view === 'safety' && (
           <SafetyDataView lang={lang} onLangChange={setLang} />
         )}
+
+        {isLegalView && (
+          <LegalPagesView
+            activePage={view}
+            lang={lang}
+            onLangChange={setLang}
+            onNavigate={handleNavigate}
+          />
+        )}
+
+        {view === 'admin' && (
+          <AdminOverviewView
+            lang={lang}
+            onLangChange={setLang}
+            authToken={authToken}
+            authUser={authUser}
+            onAuthSuccess={handleAuthSuccess}
+            onLogout={handleLogout}
+          />
+        )}
       </main>
 
-      <footer className="hidden md:block border-t border-[#dceae4] py-5 text-center text-xs text-[#5b716d]">
-        <div className="max-w-6xl mx-auto px-6 flex items-center justify-between gap-4">
-          <span>RogNiti · {lang === 'hi' ? 'केवल सूचनात्मक मूल्यांकन — चिकित्सीय निदान नहीं' : 'Informational assessment only — not a medical diagnosis or prescription.'}</span>
-          <span>Python · Pandas · Scikit-learn · Decision Tree · Random Forest · Flask</span>
+      {/* Accessible Footer with Legal, Privacy, DPDP Act & Admin links */}
+      <footer className="border-t border-[#d8e6e0] bg-[#eef6f2]/60 py-6 pb-20 md:pb-6 text-xs text-[#3c524e]">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <p className="font-semibold text-[#142421]">RogNiti</p>
+            <p>
+              {lang === 'hi'
+                ? 'केवल सूचनात्मक मूल्यांकन — यह चिकित्सीय निदान या दवा का पर्चा नहीं है।'
+                : 'Informational assessment only — not a medical diagnosis or prescription.'}
+            </p>
+          </div>
+          <nav className="flex flex-wrap items-center gap-x-5 gap-y-2" aria-label="Legal and compliance links">
+            <button type="button" onClick={() => handleNavigate('privacy')} className="hover:text-[#0f766e] hover:underline whitespace-nowrap">
+              Privacy Policy
+            </button>
+            <button type="button" onClick={() => handleNavigate('terms')} className="hover:text-[#0f766e] hover:underline whitespace-nowrap">
+              Terms
+            </button>
+            <button type="button" onClick={() => handleNavigate('cookies')} className="hover:text-[#0f766e] hover:underline whitespace-nowrap">
+              Cookie Policy
+            </button>
+            <button type="button" onClick={() => handleNavigate('refund')} className="hover:text-[#0f766e] hover:underline whitespace-nowrap">
+              Refund Policy
+            </button>
+            <button type="button" onClick={() => handleNavigate('business')} className="hover:text-[#0f766e] hover:underline whitespace-nowrap">
+              Business & DPDP
+            </button>
+            <button type="button" onClick={() => handleNavigate('admin')} className="hover:text-[#0f766e] hover:underline whitespace-nowrap">
+              Admin
+            </button>
+          </nav>
         </div>
       </footer>
     </div>

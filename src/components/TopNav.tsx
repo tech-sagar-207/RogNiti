@@ -31,8 +31,15 @@ export function TopNav({ currentView, lang, onNavigate, onStartNew }: TopNavProp
 
   return (
     <>
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-4 focus:py-2 focus:rounded-xl focus:bg-[#0f766e] focus:text-white focus:text-sm focus:font-semibold"
+      >
+        Skip to main content
+      </a>
+
       {/* Desktop & Mobile Top Header — Strict 3-zone contract on desktop */}
-      <header className="sticky top-0 z-30 h-14 bg-[#f3f9f6]/92 backdrop-blur-md border-b border-[#d8e6e0]">
+      <header className="sticky top-0 z-30 h-14 bg-[#f3f9f6]/95 backdrop-blur-md border-b border-[#d8e6e0]">
         <div className="max-w-6xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-8">
           {/* Zone 1: Single text element wordmark */}
           <button
@@ -44,7 +51,7 @@ export function TopNav({ currentView, lang, onNavigate, onStartNew }: TopNavProp
           </button>
 
           {/* Zone 2: 4 clean single-line text navigation links */}
-          <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-[#4b615d]" aria-label="Primary navigation">
+          <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-[#3c524e]" aria-label="Primary navigation">
             {navItems.map((item) => {
               const active = isNavActive(item.id);
               return (

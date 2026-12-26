@@ -28,21 +28,25 @@ import { LanguageToggle } from './LanguageToggle';
 interface ResultViewProps {
   result: AssessmentResponse;
   lang: Language;
+  authToken: string | null;
   onLangChange: (lang: Language) => void;
   onOpenReasoning: () => void;
   onEditInputs: () => void;
   onStartNew: () => void;
   onSavedToHistory: () => void;
+  onOpenHistory: () => void;
 }
 
 export function ResultView({
   result,
   lang,
+  authToken,
   onLangChange,
   onOpenReasoning,
   onEditInputs,
   onStartNew,
   onSavedToHistory,
+  onOpenHistory,
 }: ResultViewProps) {
   const [pdfBusy, setPdfBusy] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
@@ -91,13 +95,20 @@ export function ResultView({
   };
 
   const handleSaveHistory = async () => {
+    if (!authToken) {
+      onOpenHistory();
+      return;
+    }
     if (!consentChecked || savedHistory) return;
     setSavingHistory(true);
     setSaveError(null);
     try {
       const res = await fetch('/api/history', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
         body: JSON.stringify({ assessment: result, consent: true }),
       });
       if (!res.ok) {
@@ -464,9 +475,24 @@ export function ResultView({
               <BookmarkCheck className="w-4 h-4" />
               <span>{COPY.result.savedDone[lang]}</span>
             </div>
+          ) : !authToken ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm text-[#3c524e]">
+              <span>
+                {lang === 'hi'
+                  ? 'निजी रूप से इतिहास सहेजने के लिए कृपया साइन इन करें या नया खाता बनाएं।'
+                  : 'Sign in inside History to save this summary privately to your account.'}
+              </span>
+              <button
+                type="button"
+                onClick={onOpenHistory}
+                className="min-h-[42px] px-4 rounded-xl bg-[#142421] hover:bg-[#233a35] text-white text-xs sm:text-sm font-semibold"
+              >
+                {lang === 'hi' ? 'साइन इन / खाता खोलें' : 'Sign in to save'}
+              </button>
+            </div>
           ) : (
             <>
-              <label className="flex items-start gap-2.5 text-xs sm:text-sm text-[#4b615d] cursor-pointer leading-relaxed">
+              <label className="flex items-start gap-2.5 text-xs sm:text-sm text-[#3c524e] cursor-pointer leading-relaxed">
                 <input
                   type="checkbox"
                   checked={consentChecked}
@@ -479,7 +505,7 @@ export function ResultView({
                 type="button"
                 disabled={!consentChecked || savingHistory}
                 onClick={handleSaveHistory}
-                className="min-h-[42px] px-4 rounded-xl bg-[#142421] hover:bg-[#233a35] disabled:bg-[#c8d8d2] disabled:text-[#5c726d] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors"
+                className="min-h-[42px] px-4 rounded-xl bg-[#142421] hover:bg-[#233a35] disabled:bg-[#c8d8d2] disabled:text-[#4b615d] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors"
               >
                 {savingHistory && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 <span>{COPY.result.saveBtn[lang]}</span>
