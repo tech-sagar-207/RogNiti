@@ -96,16 +96,38 @@ export function WelcomeView({ lang, onLangChange, onStart, onOpenModels }: Welco
         </div>
       </div>
 
-      {/* Three concise functional pillars separated by clean whitespace & hairlines */}
-      <div className="pt-4 border-t border-[#d8e6e0] grid grid-cols-1 md:grid-cols-3 gap-6 md:gap-8">
-        {COPY.welcome.pillars.map((pillar, idx) => (
-          <div key={idx} className="space-y-1.5">
-            <p className="text-xs font-mono-num text-[#0f766e]">0{idx + 1}</p>
-            <h3 className="text-base font-semibold text-[#142421]">
-              {lang === 'hi' ? pillar.title_hi : pillar.title_en}
+      {/* Simple 3-step how-it-works strip */}
+      <div className="pt-5 border-t border-[#d8e6e0] grid grid-cols-1 md:grid-cols-3 gap-6">
+        {[
+          {
+            n: 'Step 1',
+            t_en: 'Pick your symptoms',
+            t_hi: 'अपने लक्षण चुनें',
+            d_en: 'Tap common options or search in English or Hindi.',
+            d_hi: 'सामान्य विकल्प चुनें या नाम से खोजें।',
+          },
+          {
+            n: 'Step 2',
+            t_en: 'Answer 3–7 quick questions',
+            t_hi: 'कुछ संक्षिप्त उत्तर दें',
+            d_en: 'Simple duration, severity, and safety check questions.',
+            d_hi: 'अवधि, गंभीरता और सुरक्षा से जुड़े सरल प्रश्न।',
+          },
+          {
+            n: 'Step 3',
+            t_en: 'See clear next steps',
+            t_hi: 'सरल अगले कदम देखें',
+            d_en: 'Possible category, specialist suggestion, and PDF summary.',
+            d_hi: 'संभावित पैटर्न, विशेषज्ञ सुझाव और PDF रिपोर्ट।',
+          },
+        ].map((step) => (
+          <div key={step.n} className="space-y-1">
+            <p className="text-xs font-semibold font-mono-num text-[#0f766e]">{step.n}</p>
+            <h3 className="text-base font-bold text-[#142421]">
+              {lang === 'hi' ? step.t_hi : step.t_en}
             </h3>
-            <p className="text-sm text-[#4b615d] leading-relaxed">
-              {lang === 'hi' ? pillar.desc_hi : pillar.desc_en}
+            <p className="text-sm text-[#3c524e] leading-relaxed">
+              {lang === 'hi' ? step.d_hi : step.d_en}
             </p>
           </div>
         ))}

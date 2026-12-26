@@ -260,12 +260,20 @@ export function AssessmentWizard({
       <section className="bg-white rounded-3xl border border-[#d8e6e0] p-5 sm:p-8 space-y-6">
         {/* STEP 1 — Symptom Search & Selection */}
         {step === 1 && (
-          <div className="space-y-6">
-            <div className="space-y-1.5">
-              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#142421]">
+          <div className="space-y-5">
+            {/* Highlighted Question */}
+            <div className="rounded-2xl bg-[#eef7f3] border border-[#c7dfd6] p-4 sm:p-5 space-y-1">
+              <p className="text-xs font-semibold font-mono-num text-[#0f766e]">
+                {lang === 'hi' ? 'प्रश्न 1' : 'Question 1'}
+              </p>
+              <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#142421]">
                 {COPY.wizard.step1Heading[lang]}
               </h1>
-              <p className="text-sm text-[#3c524e]">{COPY.wizard.step1Sub[lang]}</p>
+              <p className="text-xs sm:text-sm text-[#3c524e]">
+                {lang === 'hi'
+                  ? 'नीचे से लक्षण चुनें या नाम लिखकर खोजें।'
+                  : 'Tap any symptom that matches how you feel, or search by name.'}
+              </p>
             </div>
 
             {/* Beginner-friendly common symptom quick picks */}
@@ -458,34 +466,43 @@ export function AssessmentWizard({
           </div>
         )}
 
-        {/* STEP 2 — Context Fields */}
+        {/* STEP 2 — Context Fields (highlighted simple questions) */}
         {step === 2 && (
-          <div className="space-y-7">
-            <div className="space-y-1.5">
-              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#142421]">
-                {COPY.wizard.step2Heading[lang]}
+          <div className="space-y-5">
+            <div className="space-y-1">
+              <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#142421]">
+                {lang === 'hi' ? '3 संक्षिप्त प्रश्न' : '3 quick context questions'}
               </h1>
-              <p className="text-sm text-[#4b615d]">{COPY.wizard.step2Sub[lang]}</p>
+              <p className="text-xs sm:text-sm text-[#3c524e]">
+                {lang === 'hi'
+                  ? 'केवल सुरक्षा जांच और बेहतर सारांश के लिए।'
+                  : 'Used only for safety checks and clearer guidance.'}
+              </p>
             </div>
 
-            {/* Age band */}
-            <fieldset className="space-y-2.5">
-              <legend className="text-sm font-semibold text-[#142421]">
-                {COPY.wizard.ageLabel[lang]}
-              </legend>
-              <p className="text-xs text-[#5b716d]">{COPY.wizard.ageWhy[lang]}</p>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            {/* Q1 Age band */}
+            <fieldset className="rounded-2xl bg-[#f3faf7] border border-[#cde0d9] p-4 sm:p-5 space-y-3">
+              <div className="space-y-0.5">
+                <p className="text-xs font-semibold font-mono-num text-[#0f766e]">
+                  {lang === 'hi' ? 'प्रश्न 1 / 3' : 'Question 1 of 3'}
+                </p>
+                <legend className="text-base sm:text-lg font-bold text-[#142421]">
+                  {lang === 'hi' ? 'आयु वर्ग क्या है?' : 'How old is the person?'}
+                </legend>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 {catalogue.age_bands.map((band) => {
                   const active = context.age_band === band;
                   return (
                     <button
                       key={band}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => onContextChange({ ...context, age_band: band })}
-                      className={`min-h-[48px] px-3 py-2 rounded-2xl border text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0f766e] ${
+                      className={`min-h-[46px] px-3 py-2 rounded-xl border text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0f766e] ${
                         active
-                          ? 'bg-[#e3f3ee] border-[#0f766e] text-[#0d4d47]'
-                          : 'bg-[#f9fcfa] border-[#dbe8e3] text-[#142421] hover:bg-[#eff7f4]'
+                          ? 'bg-[#0f766e] border-[#0f766e] text-white'
+                          : 'bg-white border-[#c8dcd4] text-[#142421] hover:bg-[#e8f4ef]'
                       }`}
                     >
                       {AGE_BAND_LABELS[band]?.[lang] || band}
@@ -495,24 +512,29 @@ export function AssessmentWizard({
               </div>
             </fieldset>
 
-            {/* Duration */}
-            <fieldset className="space-y-2.5">
-              <legend className="text-sm font-semibold text-[#142421]">
-                {COPY.wizard.durationLabel[lang]}
-              </legend>
-              <p className="text-xs text-[#5b716d]">{COPY.wizard.durationWhy[lang]}</p>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            {/* Q2 Duration */}
+            <fieldset className="rounded-2xl bg-[#f3faf7] border border-[#cde0d9] p-4 sm:p-5 space-y-3">
+              <div className="space-y-0.5">
+                <p className="text-xs font-semibold font-mono-num text-[#0f766e]">
+                  {lang === 'hi' ? 'प्रश्न 2 / 3' : 'Question 2 of 3'}
+                </p>
+                <legend className="text-base sm:text-lg font-bold text-[#142421]">
+                  {COPY.wizard.durationLabel[lang]}
+                </legend>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 {catalogue.durations.map((dur) => {
                   const active = context.duration === dur;
                   return (
                     <button
                       key={dur}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => onContextChange({ ...context, duration: dur })}
-                      className={`min-h-[48px] px-4 py-2 rounded-2xl border text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0f766e] ${
+                      className={`min-h-[46px] px-3 py-2 rounded-xl border text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0f766e] ${
                         active
-                          ? 'bg-[#e3f3ee] border-[#0f766e] text-[#0d4d47]'
-                          : 'bg-[#f9fcfa] border-[#dbe8e3] text-[#142421] hover:bg-[#eff7f4]'
+                          ? 'bg-[#0f766e] border-[#0f766e] text-white'
+                          : 'bg-white border-[#c8dcd4] text-[#142421] hover:bg-[#e8f4ef]'
                       }`}
                     >
                       {DURATION_LABELS[dur]?.[lang] || dur}
@@ -522,12 +544,16 @@ export function AssessmentWizard({
               </div>
             </fieldset>
 
-            {/* Severity */}
-            <fieldset className="space-y-2.5">
-              <legend className="text-sm font-semibold text-[#142421]">
-                {COPY.wizard.severityLabel[lang]}
-              </legend>
-              <p className="text-xs text-[#5b716d]">{COPY.wizard.severityWhy[lang]}</p>
+            {/* Q3 Severity */}
+            <fieldset className="rounded-2xl bg-[#f3faf7] border border-[#cde0d9] p-4 sm:p-5 space-y-3">
+              <div className="space-y-0.5">
+                <p className="text-xs font-semibold font-mono-num text-[#0f766e]">
+                  {lang === 'hi' ? 'प्रश्न 3 / 3' : 'Question 3 of 3'}
+                </p>
+                <legend className="text-base sm:text-lg font-bold text-[#142421]">
+                  {COPY.wizard.severityLabel[lang]}
+                </legend>
+              </div>
               <div className="space-y-2">
                 {catalogue.severities.map((sev) => {
                   const active = context.severity === sev;
@@ -535,13 +561,14 @@ export function AssessmentWizard({
                     <button
                       key={sev}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => onContextChange({ ...context, severity: sev })}
-                      className={`w-full min-h-[52px] px-4 py-3 rounded-2xl border text-left text-sm font-medium flex items-center justify-between transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0f766e] ${
+                      className={`w-full min-h-[48px] px-4 py-2.5 rounded-xl border text-left text-sm font-medium flex items-center justify-between transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0f766e] ${
                         active
                           ? sev === 'severe'
-                            ? 'bg-[#fef2f2] border-[#dc2626] text-[#991b1b]'
-                            : 'bg-[#e3f3ee] border-[#0f766e] text-[#0d4d47]'
-                          : 'bg-[#f9fcfa] border-[#dbe8e3] text-[#142421] hover:bg-[#eff7f4]'
+                            ? 'bg-[#b91c1c] border-[#b91c1c] text-white'
+                            : 'bg-[#0f766e] border-[#0f766e] text-white'
+                          : 'bg-white border-[#c8dcd4] text-[#142421] hover:bg-[#e8f4ef]'
                       }`}
                     >
                       <span>{SEVERITY_LABELS[sev]?.[lang] || sev}</span>
@@ -554,52 +581,67 @@ export function AssessmentWizard({
           </div>
         )}
 
-        {/* STEP 3 — Dynamic Follow-up Questions */}
+        {/* STEP 3 — Dynamic Follow-up Questions (highlighted cards) */}
         {step === 3 && (
-          <div className="space-y-6">
-            <div className="space-y-1.5">
-              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#142421]">
+          <div className="space-y-5">
+            <div className="space-y-1">
+              <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#142421]">
                 {COPY.wizard.step3Heading[lang]}
               </h1>
-              <p className="text-sm text-[#4b615d]">{COPY.wizard.step3Sub[lang]}</p>
+              <p className="text-xs sm:text-sm text-[#3c524e]">
+                {lang === 'hi'
+                  ? 'आपके चुने लक्षणों के आधार पर चेतावनी संकेतों की जांच।'
+                  : 'Quick safety checks tailored to the symptoms you picked.'}
+              </p>
             </div>
 
             {loadingFollowUps ? (
-              <div className="py-10 flex items-center justify-center gap-2 text-sm text-[#4b615d]">
+              <div className="py-10 flex items-center justify-center gap-2 text-sm text-[#3c524e]">
                 <Loader2 className="w-4 h-4 animate-spin text-[#0f766e]" />
-                <span>{lang === 'hi' ? 'प्रश्न लोड हो रहे हैं...' : 'Loading relevant follow-up questions...'}</span>
+                <span>{lang === 'hi' ? 'प्रश्न लोड हो रहे हैं...' : 'Loading questions...'}</span>
               </div>
             ) : followUps.length === 0 ? (
-              <div className="py-8 rounded-2xl bg-[#f7fbf9] border border-[#dceae4] text-center text-sm text-[#4b615d]">
+              <div className="py-8 rounded-2xl bg-[#f3faf7] border border-[#cde0d9] text-center text-sm text-[#3c524e]">
                 {COPY.wizard.noFollowUps[lang]}
               </div>
             ) : (
-              <div className="space-y-6 divide-y divide-[#e3eeea]">
-                {followUps.map((q) => (
-                  <fieldset key={q.id} className="pt-5 first:pt-0 space-y-2.5">
-                    <legend className="text-base font-semibold text-[#142421]">
-                      {lang === 'hi' ? q.question_hi : q.question_en}
-                    </legend>
-                    <p className="text-xs text-[#5b716d]">
-                      {lang === 'hi' ? q.helper_hi : q.helper_en}
-                    </p>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+              <div className="space-y-4">
+                {followUps.map((q, qIdx) => (
+                  <fieldset
+                    key={q.id}
+                    className="rounded-2xl bg-[#f3faf7] border border-[#cde0d9] p-4 sm:p-5 space-y-3"
+                  >
+                    <div className="space-y-1">
+                      <p className="text-xs font-semibold font-mono-num text-[#0f766e]">
+                        {lang === 'hi'
+                          ? `प्रश्न ${qIdx + 1} / ${followUps.length}`
+                          : `Question ${qIdx + 1} of ${followUps.length}`}
+                      </p>
+                      <legend className="text-base sm:text-lg font-bold text-[#142421] leading-snug">
+                        {lang === 'hi' ? q.question_hi : q.question_en}
+                      </legend>
+                      <p className="text-xs text-[#3c524e]">
+                        {lang === 'hi' ? q.helper_hi : q.helper_en}
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       {q.options.map((opt) => {
                         const chosen = followUpAnswers[q.id] === opt.value;
                         return (
                           <button
                             key={opt.value}
                             type="button"
+                            aria-pressed={chosen}
                             onClick={() =>
                               onFollowUpAnswersChange({
                                 ...followUpAnswers,
                                 [q.id]: opt.value,
                               })
                             }
-                            className={`min-h-[48px] px-4 py-2.5 rounded-2xl border text-left text-sm font-medium flex items-center justify-between gap-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0f766e] ${
+                            className={`min-h-[46px] px-4 py-2.5 rounded-xl border text-left text-sm font-medium flex items-center justify-between gap-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0f766e] ${
                               chosen
-                                ? 'bg-[#e3f3ee] border-[#0f766e] text-[#0d4d47]'
-                                : 'bg-[#f9fcfa] border-[#dbe8e3] text-[#142421] hover:bg-[#eff7f4]'
+                                ? 'bg-[#0f766e] border-[#0f766e] text-white'
+                                : 'bg-white border-[#c8dcd4] text-[#142421] hover:bg-[#e8f4ef]'
                             }`}
                           >
                             <span>{lang === 'hi' ? opt.label_hi : opt.label_en}</span>
