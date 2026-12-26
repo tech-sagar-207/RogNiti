@@ -256,3 +256,57 @@ def test_specialist_fallback_and_safety_thunderclap():
         {"headache_onset": "thunderclap"},
     )
     assert result["emergency_triggered"] is True
+
+
+def test_corrupt_db_recovery_and_delete_journal_mode(tmp_path: Path):
+    import sqlite3
+    import threading
+    from history_db import HistoryDB
+
+    corrupt_db = tmp_path / "corrupt_history.db"
+    corrupt_db.write_bytes(b"corrupted-non-sqlite-header-bytes")
+
+    db = HistoryDB(db_path=corrupt_db)
+    # Corrupt backup preserved and fresh valid DB created in DELETE journal mode
+    backups = list(tmp_path.glob("corrupt_history.db.corrupt-*"))
+    assert len(backups) == 1
+    with sqlite3.connect(corrupt_db) as conn:
+        mode = conn.execute("PRAGMA journal_mode").fetchone()[0].lower()
+    assert mode == "delete"
+    assert not (tmp_path / "corrupt_history.db-wal").exists()
+    assert not (tmp_path / "corrupt_history.db-shm").exists()
+
+    # Concurrent read/write stress test should raise zero errors
+    errors: list[tuple[int, str, str]] = []
+
+    def worker(i: int):
+        try:
+            u = db.create_user(f"user{i}@example.com", "StrongPass#2026")
+            tok, _ = db.create_session(u["id"])
+            assert db.get_session_user(tok) is not None
+            db.has_admin_user()
+            db.save_assessment(
+                u["id"],
+                {
+                    "language": "en",
+                    "input": {"symptom_ids": ["fever"], "context": {}, "follow_ups": {}},
+                    "safety": {"urgency_level": "standard"},
+                    "prediction": {"inconclusive": False},
+                    "specialist": {},
+                    "versions": {},
+                },
+                True,
+            )
+            assert len(db.list_assessments(u["id"])) == 1
+            db.get_admin_stats()
+            assert db.delete_user_account(u["id"]) is True
+        except Exception as exc:
+            errors.append((i, type(exc).__name__, str(exc)))
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+

@@ -13,13 +13,18 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import os
 import secrets
 import sqlite3
+import threading
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
+
+logger = logging.getLogger("rogniti")
 
 DB_PATH = Path(__file__).resolve().parent / "rogniti_history.db"
 SESSION_TTL_HOURS = 12
@@ -69,97 +74,176 @@ def hash_session_token(raw_token: str) -> str:
 class HistoryDB:
     def __init__(self, db_path: Path = DB_PATH) -> None:
         self.db_path = db_path
+        self._lock = threading.RLock()
         self._init_schema()
         self._harden_file_permissions()
 
     def _harden_file_permissions(self) -> None:
-        try:
-            if self.db_path.exists():
-                os.chmod(self.db_path, 0o600)
-        except OSError:
-            pass
+        for path in (
+            self.db_path,
+            Path(f"{self.db_path}-wal"),
+            Path(f"{self.db_path}-shm"),
+            Path(f"{self.db_path}-journal"),
+        ):
+            try:
+                if path.exists():
+                    os.chmod(path, 0o600)
+            except OSError:
+                pass
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=10.0)
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        conn = sqlite3.connect(self.db_path, timeout=15.0)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA journal_mode = WAL")
-        return conn
+        try:
+            conn.execute("PRAGMA foreign_keys = ON")
+            conn.execute("PRAGMA busy_timeout = 15000")
+            yield conn
+        finally:
+            conn.close()
+
+    def _is_corruption_error(self, err: sqlite3.DatabaseError) -> bool:
+        msg = str(err).lower()
+        return any(
+            token in msg
+            for token in (
+                "file is not a database",
+                "malformed",
+                "corrupt",
+                "integrity check failed",
+                "not a database",
+                "disk image",
+            )
+        )
+
+    def _quarantine_corrupt_files(self) -> None:
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+        for path in (
+            self.db_path,
+            Path(f"{self.db_path}-wal"),
+            Path(f"{self.db_path}-shm"),
+            Path(f"{self.db_path}-journal"),
+        ):
+            if not path.exists():
+                continue
+            backup = path.with_name(f"{path.name}.corrupt-{stamp}")
+            try:
+                os.replace(path, backup)
+                os.chmod(backup, 0o600)
+            except OSError:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+    def _create_tables(self, conn: sqlite3.Connection) -> None:
+        # Use single-file DELETE journal mode so container restarts/snapshots cannot
+        # leave mismatched -wal/-shm sidecar files that raise sqlite3.DatabaseError.
+        mode_row = conn.execute("PRAGMA journal_mode").fetchone()
+        current_mode = str(mode_row[0]).lower() if mode_row else ""
+        if current_mode == "wal":
+            try:
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                conn.execute("PRAGMA journal_mode = DELETE")
+            except sqlite3.DatabaseError:
+                logger.warning("Deferred WAL-to-DELETE migration while another reader holds the DB.")
+        elif current_mode != "delete":
+            try:
+                conn.execute("PRAGMA journal_mode = DELETE")
+            except sqlite3.DatabaseError:
+                pass
+
+        check_row = conn.execute("PRAGMA quick_check(1)").fetchone()
+        if not check_row or str(check_row[0]).lower() != "ok":
+            raise sqlite3.DatabaseError("SQLite integrity check failed")
+
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS users (
+                id TEXT PRIMARY KEY,
+                email TEXT NOT NULL UNIQUE,
+                password_hash TEXT NOT NULL,
+                role TEXT NOT NULL DEFAULT 'user' CHECK(role IN ('user', 'admin')),
+                consent_version TEXT NOT NULL,
+                consent_at TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS sessions (
+                token_hash TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS app_meta (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS assessments (
+                id TEXT PRIMARY KEY,
+                user_id TEXT,
+                created_at TEXT NOT NULL,
+                consent_given INTEGER NOT NULL,
+                consent_version TEXT NOT NULL DEFAULT 'dpdp-consent-v1.0',
+                consent_at TEXT,
+                language TEXT NOT NULL,
+                symptom_ids_json TEXT NOT NULL,
+                context_json TEXT NOT NULL,
+                follow_ups_json TEXT NOT NULL,
+                urgency_level TEXT NOT NULL,
+                inconclusive INTEGER NOT NULL,
+                possible_condition TEXT,
+                agreement_status TEXT,
+                specialist_en TEXT,
+                specialist_hi TEXT,
+                model_version TEXT NOT NULL,
+                safety_rule_version TEXT NOT NULL,
+                mapping_version TEXT NOT NULL,
+                full_result_json TEXT NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            )
+            """
+        )
+        # Safe schema upgrade for pre-existing MVP databases
+        existing_cols = {
+            row["name"] for row in conn.execute("PRAGMA table_info(assessments)").fetchall()
+        }
+        if "user_id" not in existing_cols:
+            conn.execute("ALTER TABLE assessments ADD COLUMN user_id TEXT")
+        if "consent_version" not in existing_cols:
+            conn.execute(
+                "ALTER TABLE assessments ADD COLUMN consent_version TEXT NOT NULL DEFAULT 'dpdp-consent-v1.0'"
+            )
+        if "consent_at" not in existing_cols:
+            conn.execute("ALTER TABLE assessments ADD COLUMN consent_at TEXT")
+        conn.commit()
 
     def _init_schema(self) -> None:
-        with self._connect() as conn:
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS users (
-                    id TEXT PRIMARY KEY,
-                    email TEXT NOT NULL UNIQUE,
-                    password_hash TEXT NOT NULL,
-                    role TEXT NOT NULL DEFAULT 'user' CHECK(role IN ('user', 'admin')),
-                    consent_version TEXT NOT NULL,
-                    consent_at TEXT NOT NULL,
-                    created_at TEXT NOT NULL
-                )
-                """
-            )
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS sessions (
-                    token_hash TEXT PRIMARY KEY,
-                    user_id TEXT NOT NULL,
-                    created_at TEXT NOT NULL,
-                    expires_at TEXT NOT NULL,
-                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-                )
-                """
-            )
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS app_meta (
-                    key TEXT PRIMARY KEY,
-                    value TEXT NOT NULL
-                )
-                """
-            )
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS assessments (
-                    id TEXT PRIMARY KEY,
-                    user_id TEXT,
-                    created_at TEXT NOT NULL,
-                    consent_given INTEGER NOT NULL,
-                    consent_version TEXT NOT NULL DEFAULT 'dpdp-consent-v1.0',
-                    consent_at TEXT,
-                    language TEXT NOT NULL,
-                    symptom_ids_json TEXT NOT NULL,
-                    context_json TEXT NOT NULL,
-                    follow_ups_json TEXT NOT NULL,
-                    urgency_level TEXT NOT NULL,
-                    inconclusive INTEGER NOT NULL,
-                    possible_condition TEXT,
-                    agreement_status TEXT,
-                    specialist_en TEXT,
-                    specialist_hi TEXT,
-                    model_version TEXT NOT NULL,
-                    safety_rule_version TEXT NOT NULL,
-                    mapping_version TEXT NOT NULL,
-                    full_result_json TEXT NOT NULL,
-                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-                )
-                """
-            )
-            # Safe schema upgrade for pre-existing MVP databases
-            existing_cols = {
-                row["name"] for row in conn.execute("PRAGMA table_info(assessments)").fetchall()
-            }
-            if "user_id" not in existing_cols:
-                conn.execute("ALTER TABLE assessments ADD COLUMN user_id TEXT")
-            if "consent_version" not in existing_cols:
-                conn.execute(
-                    "ALTER TABLE assessments ADD COLUMN consent_version TEXT NOT NULL DEFAULT 'dpdp-consent-v1.0'"
-                )
-            if "consent_at" not in existing_cols:
-                conn.execute("ALTER TABLE assessments ADD COLUMN consent_at TEXT")
-            conn.commit()
+        with self._lock:
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                with self._connect() as conn:
+                    self._create_tables(conn)
+            except sqlite3.DatabaseError as err:
+                if not self._is_corruption_error(err):
+                    raise
+                logger.warning("SQLite database corrupted; backing up and recreating clean schema.")
+                self._quarantine_corrupt_files()
+                with self._connect() as conn:
+                    self._create_tables(conn)
+            self._harden_file_permissions()
 
     # ---------- User & Auth Operations ----------
 
@@ -176,15 +260,18 @@ class HistoryDB:
         now_iso = datetime.now(timezone.utc).isoformat()
         pw_hash = hash_password(password)
 
-        with self._connect() as conn:
-            conn.execute(
-                """
-                INSERT INTO users (id, email, password_hash, role, consent_version, consent_at, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                (user_id, norm_email, pw_hash, safe_role, consent_version, now_iso, now_iso),
-            )
-            conn.commit()
+        try:
+            with self._lock, self._connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO users (id, email, password_hash, role, consent_version, consent_at, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (user_id, norm_email, pw_hash, safe_role, consent_version, now_iso, now_iso),
+                )
+                conn.commit()
+        except sqlite3.IntegrityError as exc:
+            raise ValueError("An account with this email already exists.") from exc
         return {"id": user_id, "email": norm_email, "role": safe_role, "created_at": now_iso}
 
     def get_user_by_email(self, email: str) -> dict[str, Any] | None:
@@ -218,7 +305,7 @@ class HistoryDB:
         pw_hash = hash_password(password)
         user_id = str(uuid.uuid4())
 
-        with self._connect() as conn:
+        with self._lock, self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             existing_claim = conn.execute(
                 "SELECT value FROM app_meta WHERE key = 'admin_claimed'"
@@ -256,9 +343,8 @@ class HistoryDB:
         norm_email = email.strip().lower()
         existing = self.get_user_by_email(norm_email)
         pw_hash = hash_password(env_password)
-        now_iso = datetime.now(timezone.utc).isoformat()
         if existing:
-            with self._connect() as conn:
+            with self._lock, self._connect() as conn:
                 conn.execute(
                     "UPDATE users SET password_hash = ?, role = 'admin' WHERE id = ?",
                     (pw_hash, existing["id"]),
@@ -272,7 +358,7 @@ class HistoryDB:
         token_hash = hash_session_token(raw_token)
         now = datetime.now(timezone.utc)
         expires = now + timedelta(hours=SESSION_TTL_HOURS)
-        with self._connect() as conn:
+        with self._lock, self._connect() as conn:
             # Prune expired sessions opportunistically
             conn.execute("DELETE FROM sessions WHERE expires_at <= ?", (now.isoformat(),))
             conn.execute(
@@ -303,13 +389,13 @@ class HistoryDB:
         if not raw_token:
             return
         token_hash = hash_session_token(raw_token)
-        with self._connect() as conn:
+        with self._lock, self._connect() as conn:
             conn.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash,))
             conn.commit()
 
     def delete_user_account(self, user_id: str) -> bool:
         """DPDP Act Right to Erasure: permanently removes user, sessions, and saved history."""
-        with self._connect() as conn:
+        with self._lock, self._connect() as conn:
             conn.execute("DELETE FROM assessments WHERE user_id = ?", (user_id,))
             conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
             cur = conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
@@ -332,7 +418,7 @@ class HistoryDB:
         specialist = record.get("specialist") or {}
         versions = record.get("versions", {})
 
-        with self._connect() as conn:
+        with self._lock, self._connect() as conn:
             conn.execute(
                 """
                 INSERT INTO assessments (
@@ -412,7 +498,7 @@ class HistoryDB:
         return results
 
     def delete_one(self, entry_id: str, user_id: str) -> bool:
-        with self._connect() as conn:
+        with self._lock, self._connect() as conn:
             cur = conn.execute(
                 "DELETE FROM assessments WHERE id = ? AND user_id = ?",
                 (entry_id, user_id),
@@ -421,7 +507,7 @@ class HistoryDB:
             return cur.rowcount > 0
 
     def delete_all(self, user_id: str) -> int:
-        with self._connect() as conn:
+        with self._lock, self._connect() as conn:
             cur = conn.execute("DELETE FROM assessments WHERE user_id = ?", (user_id,))
             conn.commit()
             return int(cur.rowcount)

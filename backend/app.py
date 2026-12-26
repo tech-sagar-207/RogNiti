@@ -17,6 +17,7 @@ import hmac
 import logging
 import os
 import re
+import sqlite3
 import sys
 import threading
 import time
@@ -229,6 +230,18 @@ def create_app(
     def handle_method_not_allowed(_err):
         return jsonify({"error": "HTTP method not allowed."}), 405
 
+    @app.errorhandler(sqlite3.Error)
+    def handle_database_error(err):
+        err_name = getattr(err, "sqlite_errorname", None) or type(err).__name__
+        err_code = getattr(err, "sqlite_errorcode", None)
+        logger.error("Database request error: %s (code=%s)", err_name, err_code)
+        is_busy = isinstance(err, sqlite3.OperationalError) and any(
+            token in str(err).lower() for token in ("locked", "busy")
+        )
+        if is_busy:
+            return jsonify({"error": "The database is temporarily busy. Please try again in a moment."}), 503
+        return jsonify({"error": "A database error occurred while processing your request. Please try again."}), 500
+
     @app.errorhandler(Exception)
     def handle_unexpected(err):
         logger.error("Unhandled request error: %s", type(err).__name__)
@@ -304,7 +317,10 @@ def create_app(
             return jsonify({"error": "An account with this email already exists."}), 409
 
         # Always assign least-privilege role 'user' — never trust client-supplied role
-        user = history_db.create_user(email=email, password=password, role="user")
+        try:
+            user = history_db.create_user(email=email, password=password, role="user")
+        except ValueError as ve:
+            return jsonify({"error": str(ve)}), 409
         token, expires_at = history_db.create_session(user["id"])
         logger.info("User account created | role=user")
         return jsonify(
